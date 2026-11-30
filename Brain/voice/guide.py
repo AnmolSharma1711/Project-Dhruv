@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 import time
 import unicodedata
@@ -16,6 +17,21 @@ def words(text):
 WAKE = re.compile(r"^(?:(?:hello|hey|hi|हेलो|हैलो|नमस्ते) (?:dhruv|druv|drew|drove|ध्रुव|ध्रुव्|ड्रू)|hello robot|conversation mode)(?: |$)")
 EXPLORE = {"exploration mode", "go explore", "explore the room", "start exploration", "एक्सप्लोरेशन मोड"}
 STOP_TOUR = {"stop exploration", "stop exploring", "stop the tour", "end tour", "sleep", "सो जाओ"}
+
+
+# Navigation updates come from the bridge. Dialogue must not announce a trip.
+TRAVEL_CLAIM = re.compile(
+    r"\b(?:arrived|reached|arriving|we(?:\s+are|'re|’re)\s+(?:now\s+)?(?:at|heading|moving)|"
+    r"here we are|welcome to (?:checkpoint |point )?p\s*[1-6]|taking you to|on (?:our|my) way)\b"
+    r"|पहुँच|पहुंच|पहोंच|हम.{0,12}(?:पर हैं|जा रहे)", re.I)
+NUMBER_WORDS = ("one", "two", "three", "four", "five", "six")
+
+
+def spoken_point(phrase):
+    match = re.fullmatch(r"(?:checkpoint\s+)?(?:p|pee|point)\s*(one|two|three|four|five|six|[1-6])", phrase)
+    if match:
+        number = match[1]
+        return "p" + (number if number.isdigit() else str(NUMBER_WORDS.index(number) + 1))
 
 
 class Guide:
@@ -43,7 +59,7 @@ class Guide:
 
     def accepts(self, text):
         cleaned = words(text)
-        return not self.standby or WAKE.match(cleaned) or cleaned in EXPLORE
+        return not self.standby or WAKE.match(cleaned) or any(cleaned == cmd or cleaned.startswith(cmd + " ") for cmd in EXPLORE)
 
     def end_tour(self):
         self.tour.clear()
@@ -109,6 +125,11 @@ class Guide:
             self.pending = self.proposed = None
             self.standby = text in {"sleep", "सो जाओ"}
             return self.say("Okay, stopping here.", "ठीक है, यहीं रुकते हैं।")
+        for prefix in EXPLORE:
+            if text.startswith(prefix + " "):
+                text = text[len(prefix):].strip()
+                self.standby = False
+                break
         if text in EXPLORE:
             self.end_tour()
             self.standby = False
@@ -131,16 +152,19 @@ class Guide:
                 else:
                     self.end_tour()
                     await self.nav("go", point=target, revision=revision)
+                    logging.info("Navigation bridge accepted %s", target)
                 return None
             return self.say("That request expired. Please ask again.", "कृपया फिर से जगह बताइए।")
         if pending and text in {"no", "cancel", "नहीं", "रद्द"}:
             return self.say("Okay, staying here.", "ठीक है, हम यहीं रहेंगे।")
-        english = re.fullmatch(r"(?:(?:could you|can you|please) )?(?:go to|navigate to|take me to|let s go to) (.+?)(?: please)?", text)
+        english = re.fullmatch(r"(?:(?:could you|can you|please) )?(?:go(?: to)?|navigate to|take me to|let s go to|move to|head to|drive to) (.+?)(?: please)?", text)
         hindi = re.fullmatch(r"(?:मुझे |चलो )?(.+?)(?: पर| पे| तक)? (?:ले चलो|ले चलिए|चलो|चलिए|जाओ|जाइए)", text)
         direction = english or hindi
-        if direction or text == "take me there":
-            phrase = direction[1] if direction else "there"
-            target = self.aliases.get(phrase)
+        tour_choice = (pending and pending[0] == "tour") or self.tour_target is not None
+        if direction or text == "take me there" or (tour_choice and spoken_point(text)):
+            self.end_tour()
+            phrase = direction[1] if direction else text
+            target = self.aliases.get(phrase) or spoken_point(phrase)
             if not target and not re.search(r"\b(?:and|or|then|except)\b| और | या ", phrase):
                 resolved = await self.providers.destination(history, self.catalog)
                 target = resolved if resolved in POINTS else None
@@ -151,6 +175,7 @@ class Guide:
                 return self.say("Please have the operator localize me first.", "पहले ऑपरेटर मेरी लोकेशन सेट करें।")
             if state["current"] == target:
                 return self.say(f"We are already at {target}.", f"हम पहले से {target} पर हैं।")
+            logging.info("Navigation confirmation requested for %s", target)
             self.proposed = target, state["revision"]
             return self.say(f"Shall I take you to {target}?", f"क्या मैं आपको {target} तक ले चलूँ?")
         if text in {"where are we", "where am i", "where are you", "हम कहाँ हैं", "हम अभी कहाँ हैं"}:
@@ -177,7 +202,15 @@ class Guide:
         if kind == "scene" and obs.get("current_scene"):
             return obs["current_scene"]
         try:
-            return await self.providers.answer(history, context)
+            reply = await self.providers.answer(history, context)
+            if TRAVEL_CLAIM.search(reply):
+                logging.info("Replaced generated travel statement with bridge status")
+                status = await self.nav("status")
+                if status["mode"] == "ready":
+                    return self.say(f"My confirmed checkpoint is {status['current']}. To travel, say go to and the checkpoint.",
+                                    f"मेरा पुष्ट स्थान {status['current']} है। जाने के लिए चेकपॉइंट बताइए।")
+                return self.say("I cannot confirm an arrival.", "मैं पहुँचने की पुष्टि नहीं कर सकता।")
+            return reply
         except httpx.RequestError:
             observation = context.get("observation", {})
             facts = self.catalog.get(state["current"], {}).get("facts", "")

@@ -79,6 +79,21 @@ class GuideTests(unittest.IsolatedAsyncioTestCase):
         await self.ask("Hello robot")
         self.assertFalse(self.guide.tour)
 
+    async def test_specific_exploration_destination(self):
+        self.guide.standby = True
+        self.assertTrue(self.guide.accepts("Exploration mode, go to pee six"))
+        self.assertIn("Shall I take you to p6", await self.ask("Exploration mode, go to pee six"))
+        self.assertFalse(any(c.args == ("go",) for c in self.nav.await_args_list))
+        self.guide.delivered()
+        await self.ask("yes")
+        self.nav.assert_awaited_with("go", point="p6", revision="one")
+        self.assertFalse(self.guide.tour)
+
+    async def test_generated_arrival_cannot_override_center(self):
+        self.ai.answer.return_value = "Here we reached p6."
+        self.assertIn("center", await self.ask("What happened?"))
+        self.assertFalse(any(c.args == ("go",) for c in self.nav.await_args_list))
+
     async def test_spoken_confirmation_path(self):
         conversation = Conversation(self.ai, AsyncMock(), guide=self.guide)
         self.addAsyncCleanup(conversation.close)
