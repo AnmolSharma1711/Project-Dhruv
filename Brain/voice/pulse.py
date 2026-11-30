@@ -20,14 +20,17 @@ def configure():
         raise ValueError("Set MIC_SOURCE and SPEAKER_SINK to attached physical PulseAudio devices")
     args = [f"source_master={source}", f"sink_master={sink}", "source_name=dhruv_aec_mic",
             "sink_name=dhruv_aec_speaker", "aec_method=webrtc", "rate=16000", "channels=1"]
-    existing = {row["index"]: row for row in json.loads(pactl("--format=json", "list", "modules"))}
     mic = sources.get("dhruv_aec_mic")
     speaker = sinks.get("dhruv_aec_speaker")
     if mic or speaker:
-        module = existing.get(int(mic["owner_module"])) if mic else None
+        modules = {}
+        for line in pactl("list", "short", "modules").splitlines():
+            index, name, argument, *_ = line.split("\t")
+            modules[index] = (name, argument)
+        module = modules.get(str(mic["owner_module"])) if mic else None
         if (not mic or not speaker or not module or mic["owner_module"] != speaker["owner_module"]
-                or module["name"] != "module-echo-cancel"
-                or set(args) != set(module["argument"].split())):
+                or module[0] != "module-echo-cancel"
+                or set(args) != set(module[1].split())):
             raise ValueError("Existing Dhruv echo-cancel devices do not match configured hardware")
     else:
         pactl("load-module", "module-echo-cancel", *args)
