@@ -157,6 +157,10 @@ class Guide:
             return self.say(f"We are at {state['current']}.", f"हम {state['current']} पर हैं।")
         context = {"current_checkpoint": state["current"], "last_confirmed_arrival": state["last"],
                    "exhibits": self.catalog}
+        if text in {"explain this project", "what does this exhibit do", "explain this exhibit", "tell me about this project"}:
+            facts = self.catalog.get(state["current"], {}).get("facts", "")
+            return facts or self.say("There is no exhibit description for this checkpoint yet.",
+                                     "इस स्थान के लिए अभी जानकारी दर्ज नहीं है।")
         # Select the camera locally so ordinary questions need just one cloud request.
         # This decision has no access to the motion interface.
         kind = await self.providers.perception_needed(history)

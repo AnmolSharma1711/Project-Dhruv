@@ -47,20 +47,22 @@ class Providers:
             self.model = WhisperModel("/app/data/models/whisper-tiny", device="cpu",
                                       compute_type="int8", cpu_threads=2, num_workers=1)
 
-    def decode(self, pcm):
+    def decode(self, pcm, standby):
         import numpy as np
         self.load()
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         language = None if self.configured_language == "auto" else self.configured_language[:2]
         segments, info = self.model.transcribe(samples, language=language, beam_size=1,
                                                condition_on_previous_text=False, temperature=0,
-                                               initial_prompt="Hello Dhruv. Hello robot. Exploration mode.")
+                                               initial_prompt="Hello Dhruv. Hello robot. Exploration mode." if standby else None,
+                                               no_repeat_ngram_size=4,
+                                               max_new_tokens=min(224, 12 + len(pcm) // 3200))
         text = " ".join(s.text.strip() for s in segments
-                        if s.no_speech_prob < 0.65 and s.avg_logprob > -1.2)
+                        if s.no_speech_prob < 0.65 and s.avg_logprob > -1.2 and s.compression_ratio < 2.4)
         return text.strip()[:4000], info.language
 
-    async def transcribe(self, pcm):
-        text, lang = await asyncio.get_running_loop().run_in_executor(self.executor, self.decode, pcm)
+    async def transcribe(self, pcm, standby=False):
+        text, lang = await asyncio.get_running_loop().run_in_executor(self.executor, self.decode, pcm, standby)
         if self.configured_language == "auto" and text:
             self.last_language = "hi-IN" if lang == "hi" else "en-IN"
             self.turn_language.set(self.last_language)

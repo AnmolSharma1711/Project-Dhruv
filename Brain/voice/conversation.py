@@ -47,7 +47,10 @@ class Conversation:
         try:
             clip_budget = 1 + len(pcm) // (26 * 32000)
             async with asyncio.timeout(20 * clip_budget):
-                text = await self.providers.transcribe(pcm)
+                if self.guide and self.guide.standby:
+                    text = await self.providers.transcribe(pcm, standby=True)
+                else:
+                    text = await self.providers.transcribe(pcm)
             if not text or (self.cues and not any(pattern.search(text) for pattern in self.cues)):
                 return
             if self.guide and not self.guide.accepts(text):
