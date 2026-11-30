@@ -8,6 +8,7 @@ export MAP="$SLAM_DIR/saved_map/project_lab.yaml"
 export SESSION=project-dhruv-slam
 WS="$HOME/.local/share/project-dhruv/ros_ws"
 export WS_SETUP="$WS/install/setup.bash"
+if [[ ! -r "$WS_SETUP" ]]; then export WS_SETUP="$HOME/ros2_ws/install/setup.bash"; fi
 cd "$ROOT/Brain"
 nav() { python3 -m host.bridge "$@"; }
 die() { echo "$*" >&2; exit 1; }
@@ -62,6 +63,7 @@ brain)
     if [[ -n "${2:-}" ]]; then nav localize "$2"; fi
     nav status | python3 -c 'import sys,json; s=json.load(sys.stdin); sys.exit(0 if s["mode"]=="ready" else "Confirm the actual checkpoint and localize before starting.")'
     docker compose up -d
+    bash host/start-vision.sh || echo 'Kaggle startup failed. Check Kaggle CLI authentication and notebook access; voice is still available.' >&2
     docker compose ps
     ;;
 status) nav status; docker compose ps ;;

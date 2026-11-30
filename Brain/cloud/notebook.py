@@ -40,7 +40,7 @@ def ensure():
                                          text=True, timeout=30).lower()
         if re.search(r"\b(running|queued|pending|starting)\b", status):
             print("Kaggle notebook is already queued or running")
-        elif re.search(r"\b(complete|completed|cancelacknowledged|canceled|cancelled|error|failed)\b", status):
+        elif re.search(r"\b(complete|completed|cancel_?acknowledged|canceled|cancelled|error|failed)\b", status):
             push()
         else:
             raise RuntimeError("Unknown notebook status; check it in Kaggle")

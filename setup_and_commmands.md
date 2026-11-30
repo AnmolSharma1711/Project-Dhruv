@@ -60,7 +60,7 @@ The first command lists your audio devices and creates a private settings file. 
 | `SARVAM_API_KEY` | Your Sarvam speech API key. |
 | `AZURE_CHAT_URL` | Your full Azure deployment chat URL, including its API version. A template is already in the file. |
 | `AZURE_OPENAI_API_KEY` | The key for that Azure endpoint. |
-| `VOICE_LANGUAGE` | Keep `hi-IN` for Hindi or enter `en-IN` for English. |
+| `VOICE_LANGUAGE` | Use `auto` for Hindi and English in the same session, `hi-IN` for Hindi, or `en-IN` for English. |
 
 In nano, press **Ctrl+O**, **Enter**, then **Ctrl+X**. For your first voice test you can leave `VISION_URL` and `VISION_TOKEN` empty. Kaggle is used for questions about what the camera sees.
 
@@ -78,7 +78,7 @@ Wait for **Installed**. This builds the bundled ROS packages in a separate works
 - **Project explanations:** edit [Brain/data/locations.json](Brain/data/locations.json). Fill in `facts` for each exhibit. An alias such as “the window exhibit” lets a visitor refer to the place by name.
 - **Physical destinations:** [SLAM/saved_map/checkpoints.json](SLAM/saved_map/checkpoints.json) contains the coordinates for `p1` through `p6`, `home` and `center`. Keep these coordinates for the room where this map was recorded.
 - **Recognize a person:** from `~/Project-Dhruv/Brain`, run `python3 -m host.face_models`, then add that person's approved photo and profile following [face enrollment](Brain/setup_and_commmands.md#2-supply-the-exhibition-content-and-enroll-people).
-- **Describe a live camera frame:** follow [Kaggle setup](Brain/setup_and_commmands.md#3-prepare-the-private-kaggle-scene-service) for account `anmolsharma1117`. Set the two vision fields in `Brain/.env`. Wait for **Vision gateway ready** in Kaggle before trying “What am I holding?”
+- **Describe a live camera frame:** follow [Kaggle setup](Brain/setup_and_commmands.md#3-prepare-the-private-kaggle-scene-service) for account `anmolsharma1117`. Set the two vision fields in `Brain/.env`. With the Kaggle CLI installed and authenticated on the Jetson host, starting Brain now automatically checks the private notebook and submits it when idle. Wait for **Vision gateway ready** in Kaggle before trying “What am I holding?”
 
 ## B. Daily startup — two Jetson terminals
 

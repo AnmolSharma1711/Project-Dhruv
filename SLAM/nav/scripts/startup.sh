@@ -14,7 +14,7 @@ SLAM_DIR="${SLAM_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 MAP="${MAP:-$SLAM_DIR/saved_map/project_lab.yaml}"
 CHECKPOINTS="${CHECKPOINTS:-$SLAM_DIR/saved_map/checkpoints.json}"
 ROS_SETUP="/opt/ros/humble/setup.bash"
-WS_SETUP="${WS_SETUP:-$HOME/.local/share/project-dhruv/ros_ws/install/setup.bash}"
+WS_SETUP="${WS_SETUP:-$HOME/ros2_ws/install/setup.bash}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 command -v tmux >/dev/null || { echo "tmux not found: sudo apt install tmux"; exit 1; }

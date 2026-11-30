@@ -31,10 +31,9 @@ class Guide:
                     raise ValueError("Empty or ambiguous checkpoint alias")
         self.pending = None
         self.proposed = None
-        self.hindi = providers.language.startswith("hi")
 
     def say(self, english, hindi):
-        return hindi if self.hindi else english
+        return hindi if self.providers.language.startswith("hi") else english
 
     async def reply(self, history, cues=()):
         text = words(history[-1]["content"])

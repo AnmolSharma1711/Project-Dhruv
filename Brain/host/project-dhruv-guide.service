@@ -10,6 +10,7 @@ RemainAfterExit=yes
 WorkingDirectory=%h/Project-Dhruv/Brain
 ExecStartPre=/usr/bin/pactl info
 ExecStart=/usr/bin/docker compose up -d
+ExecStartPost=-/bin/bash %h/Project-Dhruv/Brain/host/start-vision.sh
 ExecStop=/usr/bin/docker compose stop
 Restart=on-failure
 RestartSec=10
