@@ -135,7 +135,12 @@ def worker():
                     raise RuntimeError("Camera unavailable")
             finally:
                 cap.release()
-            if line.strip() == "face":
+            if line.strip() == "overview":
+                small = cv.resize(frame, (96, 64))
+                luminance = cv.mean(cv.cvtColor(small, cv.COLOR_BGR2GRAY))[0]
+                light = "dim" if luminance < 65 else "bright" if luminance > 165 else "moderately lit"
+                result = {"overview": f"The area ahead looks {light}."}
+            elif line.strip() == "face":
                 if gallery is None:
                     gallery = FaceGallery(cv, Path(os.getenv("GUIDE_DATA", "/app/data")))
                 result = gallery.identify(frame)

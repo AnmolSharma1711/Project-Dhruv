@@ -57,7 +57,6 @@ The first command lists your audio devices and creates a private settings file. 
 |---|---|
 | `MIC_SOURCE` | The physical microphone name printed under sources. Skip entries ending in `.monitor`. |
 | `SPEAKER_SINK` | The speaker name printed under sinks. |
-| `SARVAM_API_KEY` | Your Sarvam speech API key. |
 | `AZURE_CHAT_URL` | Your full Azure deployment chat URL, including its API version. A template is already in the file. |
 | `AZURE_OPENAI_API_KEY` | The key for that Azure endpoint. |
 | `VOICE_LANGUAGE` | Use `auto` for Hindi and English in the same session, `hi-IN` for Hindi, or `en-IN` for English. |
@@ -151,3 +150,11 @@ git push -u origin main
 ```
 
 Replace `YOUR_REPOSITORY_URL` with your actual remote URL. Review the staged files before committing. Keep API keys in the ignored `Brain/.env`; keep personal photos and private visitor profiles on the Jetson.
+
+## Local speech and operating modes
+
+The Jetson runs multilingual Whisper Tiny in INT8 on two CPU threads and speaks through eSpeak NG. Set `VOICE_LANGUAGE=auto` for Hindi and English. On a fresh installation run `bash dhruv install` from the repository root. To install just the speech model after building Docker, run `bash host/speech-model.sh` from the Brain directory.
+
+Say **Hello Dhruv**, **Hello robot**, or **Conversation mode** to start a conversation. Ask where you are, who is present, or about an exhibit. Set the exhibit facts in `Brain/data/locations.json`. Say **sleep** to return to standby. General questions use Azure chat. Local recognition, checkpoint replies and speech continue when Azure is unavailable.
+
+Say **Exploration mode** and wait for the tour confirmation before saying **yes**. Dhruv visits mapped checkpoints p1 through p6, skipping its starting checkpoint. Listening sleeps during motion. At each confirmed stop it describes the exhibit and available observations, then waits at least 12 seconds after speaking. Say **Hello Dhruv** or **stop exploration** while stationary to end the tour. During movement use the physical stop or `bash dhruv cancel`. After a failed or canceled leg, confirm the physical checkpoint and re-localize. Each tour requires a new confirmation.

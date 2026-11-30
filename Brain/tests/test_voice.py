@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import os
 import sys
@@ -10,7 +9,7 @@ import httpx
 
 from voice.audio import process
 from voice.conversation import Conversation
-from voice.providers import Providers, speech_clips, wav
+from voice.providers import Providers
 from voice.pulse import configure
 from voice.turns import Segmenter
 
@@ -104,38 +103,18 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
-    def test_long_turn_splits_without_losing_samples(self):
-        pcm = b"\x14\0" * (16000 * 60)
-        clips = list(speech_clips(pcm))
-        self.assertEqual(len(clips), 3)
-        self.assertEqual(b"".join(clips), pcm)
-        self.assertTrue(all(len(clip) <= 27 * 32000 for clip in clips))
-
-    async def test_http_contract_and_pcm(self):
-        pcm = b"\0\0" * 320
-        requests = []
-
+    async def test_azure_only_receives_dialogue(self):
         def handle(request):
-            requests.append(request.url.path)
-            if request.url.path == "/speech-to-text":
-                self.assertIn(wav(pcm), request.content)
-                self.assertEqual(request.headers["api-subscription-key"], "test-s")
-                return httpx.Response(200, json={"transcript": "hello"})
-            if request.url.path == "/text-to-speech":
-                self.assertEqual(json.loads(request.content)["speech_sample_rate"], 16000)
-                return httpx.Response(200, json={"audios": [base64.b64encode(wav(pcm)).decode()]})
             self.assertEqual(request.headers["api-key"], "test-a")
+            self.assertTrue(request.url.host.endswith(".openai.azure.com"))
             return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
 
         env = {"AZURE_CHAT_URL": "https://test.openai.azure.com/openai/deployments/test/chat/completions",
-               "AZURE_OPENAI_API_KEY": "test-a", "SARVAM_API_KEY": "test-s"}
+               "AZURE_OPENAI_API_KEY": "test-a"}
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-            with patch.dict(os.environ, env):
+            with patch.dict(os.environ, env, clear=True):
                 api = Providers(client)
-            self.assertEqual(await api.transcribe(pcm), "hello")
             self.assertEqual(await api.answer([{"role": "user", "content": "hello"}]), "hi")
-            self.assertEqual(await api.synthesize("hi"), pcm)
-            self.assertEqual(len(requests), 3)
 
 
 class AudioRoutingTests(unittest.TestCase):
@@ -145,9 +124,9 @@ class AudioRoutingTests(unittest.TestCase):
         sinks = {"usb.output": {}, "dhruv_aec_speaker": {"owner_module": 5}}
         args = ("source_master=usb.input sink_master=usb.output source_name=dhruv_aec_mic "
                 "sink_name=dhruv_aec_speaker aec_method=webrtc rate=16000 channels=1")
-        modules = [{"index": 5, "name": "module-echo-cancel", "argument": args}]
+        modules = f"5\tmodule-echo-cancel\t{args}\t"
         with patch("voice.pulse.devices", side_effect=lambda kind: sources if kind == "sources" else sinks), \
-             patch("voice.pulse.pactl", return_value=json.dumps(modules)):
+             patch("voice.pulse.pactl", return_value=modules):
             configure()
             sinks["dhruv_aec_speaker"]["owner_module"] = 6
             with self.assertRaises(ValueError):

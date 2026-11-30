@@ -60,8 +60,24 @@ class GuideTests(unittest.IsolatedAsyncioTestCase):
     async def test_face_context(self):
         self.ai.perception_needed.return_value = "face"
         self.camera.observe.return_value = {"visitor":"example", "context":"curator"}
-        await self.ask("Who is here?")
-        self.assertEqual(self.ai.answer.await_args.args[1]["observation"]["context"], "curator")
+        self.assertIn("curator", await self.ask("Who is here?"))
+        self.ai.answer.assert_not_awaited()
+
+    async def test_tour_requires_delivered_confirmation_and_wake_cancels(self):
+        self.guide.standby = True
+        self.assertFalse(self.guide.accepts("background noise"))
+        self.assertTrue(self.guide.accepts("Hello Dhruv"))
+        self.assertIn("center", await self.ask("Hello Dhruv"))
+        self.assertIn("p6", await self.ask("Exploration mode"))
+        await self.ask("Yes")
+        self.assertFalse(any(c.args == ("go",) for c in self.nav.await_args_list))
+        await self.ask("Go explore")
+        self.guide.delivered()
+        await self.ask("Yes")
+        self.nav.assert_awaited_with("go", point="p1", revision="one")
+        self.assertEqual(self.guide.tour[0], "p2")
+        await self.ask("Hello robot")
+        self.assertFalse(self.guide.tour)
 
     async def test_spoken_confirmation_path(self):
         conversation = Conversation(self.ai, AsyncMock(), guide=self.guide)

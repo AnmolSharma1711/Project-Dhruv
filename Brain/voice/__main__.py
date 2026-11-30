@@ -47,7 +47,9 @@ async def arrival(conversation, guide, point):
     try:
         text = guide.say(f"We have reached {point}.", f"हम {point} पहुँच गए हैं।")
         facts = guide.catalog[point]["facts"]
-        if facts:
+        if guide.tour_target == point:
+            text = await guide.describe_stop(point)
+        elif facts:
             try:
                 async with asyncio.timeout(12):
                     text = await guide.providers.answer(
@@ -60,6 +62,10 @@ async def arrival(conversation, guide, point):
         await conversation.play(pcm)
         conversation.history.append({"role": "assistant", "content": text})
         conversation.last_activity = time.monotonic()
+        if guide.tour:
+            guide.continue_at = conversation.last_activity + 12
+        else:
+            guide.end_tour()
     except Exception as exc:
         conversation.report("arrival", exc)
 
@@ -84,9 +90,24 @@ async def supervise(conversation, guide):
                     await capture  # propagate capture failure for Docker restart
                     raise RuntimeError("Capture ended unexpectedly")
                 if revision and revision != state["revision"] and state["outcome"] == "arrived":
+                    if guide.tour_target != state["current"]:
+                        guide.end_tour()
+                    elif guide.tour:
+                        guide.continue_at = time.monotonic() + 12
                     await conversation.stop(conversation.reply)
                     conversation.reply = asyncio.create_task(arrival(conversation, guide, state["current"]))
+                if (guide.continue_at is not None and time.monotonic() >= guide.continue_at
+                        and state["outcome"] == "arrived"
+                        and not any(t and not t.done() for t in (conversation.reply, conversation.candidate))
+                        and time.monotonic() - conversation.last_activity >= 12):
+                    try:
+                        await guide.next_stop(state)
+                    except (RuntimeError, OSError, ValueError, TimeoutError):
+                        guide.end_tour()
+                        logging.warning("Exploration stopped: navigation unavailable")
             else:
+                if mode != "moving" or state.get("target") != guide.tour_target:
+                    guide.end_tour()
                 if capture is not None:
                     await conversation.stop(capture)
                     capture = None
@@ -110,9 +131,11 @@ async def supervise(conversation, guide):
 async def main():
     async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), trust_env=False) as client:
         providers = Providers(client)
+        await asyncio.to_thread(providers.load)
         pulse.configure()
         cues = [word.strip() for word in os.getenv("ADDRESS_CUES", "").split(",") if word.strip()]
         guide = Guide(providers, Camera(client), Path(os.getenv("GUIDE_DATA", "/app/data")))
+        guide.standby = True
         conversation = Conversation(providers, audio.play, cues, guide=guide)
         task = asyncio.create_task(supervise(conversation, guide))
         loop = asyncio.get_running_loop()

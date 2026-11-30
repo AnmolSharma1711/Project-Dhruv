@@ -1,6 +1,6 @@
 # Project Dhruv · Jetson deployment and operation
 
-The guide runs in an ARM64 Docker container. A small service on the Jetson host owns trip state and invokes your installed ROS 2 Humble command. You start SLAM and initialize AMCL as usual. The two services communicate over a local Unix socket. Sarvam handles speech, Azure handles dialogue, and an optional private Kaggle notebook describes selected camera frames.
+The guide runs in an ARM64 Docker container. A small service on the Jetson host owns trip state and invokes your installed ROS 2 Humble command. You start SLAM and initialize AMCL as usual. The two services communicate over a local Unix socket. Local Whisper Tiny and eSpeak NG handle speech, Azure handles dialogue, and an optional private Kaggle notebook describes selected camera frames.
 
 ## 1. Prepare the Jetson
 
@@ -34,9 +34,7 @@ nano .env
 | `PULSE_RUNTIME_DIR`, `PULSE_COOKIE_FILE` | Absolute user audio directory and existing PulseAudio authentication cookie. |
 | `DHRUV_RUNTIME_DIR` | Absolute path to the bridge socket directory, default `/home/<user>/.local/run/project-dhruv`. The container shares only this directory with the bridge. |
 | `CAMERA_HOST_DEVICE` | V4L2 capture device. Default `/dev/video0`. A stable path under `/dev/v4l/by-id` can also be used. |
-| `SARVAM_API_KEY` | Key with speech-to-text and speech synthesis access. |
 | `AZURE_CHAT_URL`, `AZURE_OPENAI_API_KEY` | Full Azure OpenAI deployment chat completions URL with API version and its matching key. Use a deployment supporting `max_tokens`, for example GPT-4o mini. |
-| `VOICE_LANGUAGE`, `SARVAM_SPEAKER` | Defaults `hi-IN` and `ritu`. Use `en-IN` for an English session. |
 | `VISION_URL`, `VISION_TOKEN` | Dedicated HTTPS origin and shared random secret from step 3. Leave both empty for local recognition and exhibit conversation without cloud scene descriptions. |
 
 ## 2. Supply the exhibition content and enroll people
@@ -134,3 +132,11 @@ docker compose run --rm --no-deps -v "$PWD/tests:/app/tests:ro" -v "$PWD/host:/a
 Check `journalctl --user -u project-dhruv-nav -b` for ROS startup, process output and checkpoint errors. For an echo-cancel mismatch after changing devices, stop the guide, inspect `pactl list short modules`, unload only the module containing both Dhruv device names, and restart the guide. For a 401 or 403 verify the key and the account or deployment named by that processing stage. Avoid sharing rendered Compose environments or raw credentials.
 
 To shut down while stationary, run `bash dhruv stop` from the repository root. Stop a running GPU notebook separately.
+
+## Local speech and operating modes
+
+The Jetson runs multilingual Whisper Tiny in INT8 on two CPU threads and speaks through eSpeak NG. Set `VOICE_LANGUAGE=auto` for Hindi and English. On a fresh installation run `bash dhruv install` from the repository root. To install just the speech model after building Docker, run `bash host/speech-model.sh` from the Brain directory.
+
+Say **Hello Dhruv**, **Hello robot**, or **Conversation mode** to start a conversation. Ask where you are, who is present, or about an exhibit. Set the exhibit facts in `Brain/data/locations.json`. Say **sleep** to return to standby. General questions use Azure chat. Local recognition, checkpoint replies and speech continue when Azure is unavailable.
+
+Say **Exploration mode** and wait for the tour confirmation before saying **yes**. Dhruv visits mapped checkpoints p1 through p6, skipping its starting checkpoint. Listening sleeps during motion. At each confirmed stop it describes the exhibit and available observations, then waits at least 12 seconds after speaking. Say **Hello Dhruv** or **stop exploration** while stationary to end the tour. During movement use the physical stop or `bash dhruv cancel`. After a failed or canceled leg, confirm the physical checkpoint and re-localize. Each tour requires a new confirmation.

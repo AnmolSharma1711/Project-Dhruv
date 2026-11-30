@@ -44,6 +44,7 @@ install)
     g++ -std=c++17 -O2 -pthread imu_worker.cpp -o imu_worker
     cd "$ROOT/Brain"
     docker compose build
+    bash host/speech-model.sh
     mkdir -p "$HOME/.config/systemd/user"
     install -m 644 host/project-dhruv-nav.service "$HOME/.config/systemd/user/"
     systemctl --user daemon-reload

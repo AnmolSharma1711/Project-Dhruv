@@ -30,22 +30,27 @@ class Conversation:
             await asyncio.gather(task, return_exceptions=True)
 
     async def onset(self):
+        if self.guide is not None:
+            return  # Interrupt only after local recognition rejects background noise.
         await self.stop(self.candidate)
         if not self.cues:
             await self.stop(self.reply)
         log.info("speech onset")
 
     async def submit(self, pcm):
+        if self.candidate and not self.candidate.done() and self.guide is not None:
+            return  # Bound inference to one turn on the shared Jetson CPU.
         await self.stop(self.candidate)
         self.candidate = asyncio.create_task(self.recognize(pcm))
 
     async def recognize(self, pcm):
         try:
-            # Each upload is below the Sarvam REST duration limit.
             clip_budget = 1 + len(pcm) // (26 * 32000)
             async with asyncio.timeout(20 * clip_budget):
                 text = await self.providers.transcribe(pcm)
             if not text or (self.cues and not any(pattern.search(text) for pattern in self.cues)):
+                return
+            if self.guide and not self.guide.accepts(text):
                 return
             await self.stop(self.reply)
             now = time.monotonic()

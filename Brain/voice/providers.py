@@ -1,13 +1,18 @@
-import base64
+import asyncio
+import audioop
 import io
 import json
+import logging
 import os
-import struct
+import re
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 import httpx
+
+from .audio import process
 
 
 def required(name):
@@ -15,29 +20,6 @@ def required(name):
     if not value:
         raise ValueError(f"Missing {name}")
     return value
-
-
-def wav(pcm):
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as output:
-        output.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-        output.writeframes(pcm)
-    return buf.getvalue()
-
-
-def speech_clips(pcm):
-    """Fit the REST upload limit, choosing a low-energy boundary for long turns."""
-    frame = 640
-    limit = 27 * 32000
-    while len(pcm) > limit:
-        def energy(offset):
-            return sum(abs(value) for value, in struct.iter_unpack("<h", pcm[offset:offset + frame]))
-
-        split = min(range(limit - 32000, limit, frame), key=energy)
-        yield pcm[:split]
-        pcm = pcm[split:]
-    if pcm:
-        yield pcm
 
 
 class Providers:
@@ -49,43 +31,52 @@ class Providers:
                 or url.username or url.password or not url.path.endswith("/chat/completions")):
             raise ValueError("AZURE_CHAT_URL must be an Azure OpenAI HTTPS chat completions URL")
         self.azure_headers = {"api-key": required("AZURE_OPENAI_API_KEY")}
-        self.sarvam_headers = {"api-subscription-key": required("SARVAM_API_KEY")}
         self.configured_language = os.getenv("VOICE_LANGUAGE", "hi-IN")
         self.last_language = "hi-IN" if self.configured_language == "auto" else self.configured_language
         self.turn_language = ContextVar("turn_language", default=None)
-        self.speaker = os.getenv("SARVAM_SPEAKER", "ritu")
+        self.model = None
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whisper")
 
     @property
     def language(self):
         return self.turn_language.get() or self.last_language
 
-    async def sarvam(self, path, **kwargs):
-        response = await self.client.post("https://api.sarvam.ai/" + path,
-                                          headers=self.sarvam_headers, **kwargs)
-        response.raise_for_status()
-        return response.json()
+    def load(self):
+        if self.model is None:
+            from faster_whisper import WhisperModel
+            self.model = WhisperModel("/app/data/models/whisper-tiny", device="cpu",
+                                      compute_type="int8", cpu_threads=2, num_workers=1)
+
+    def decode(self, pcm):
+        import numpy as np
+        self.load()
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+        language = None if self.configured_language == "auto" else self.configured_language[:2]
+        segments, info = self.model.transcribe(samples, language=language, beam_size=1,
+                                               condition_on_previous_text=False, temperature=0,
+                                               initial_prompt="Hello Dhruv. Hello robot. Exploration mode.")
+        text = " ".join(s.text.strip() for s in segments
+                        if s.no_speech_prob < 0.65 and s.avg_logprob > -1.2)
+        return text.strip()[:4000], info.language
 
     async def transcribe(self, pcm):
-        parts = []
-        options = {"model": "saaras:v4", "language_code": self.configured_language}
-        if self.configured_language == "auto":
-            options.update(language_code="unknown", mode="codemix")
-        detected = None
-        for clip in speech_clips(pcm):
-            data = await self.sarvam("speech-to-text", files={"file": ("turn.wav", wav(clip), "audio/wav")},
-                                     data=options)
-            parts.append(data["transcript"].strip())
-            if parts[-1] and data.get("language_code") in {"hi-IN", "en-IN"}:
-                detected = data["language_code"]
-        if self.configured_language == "auto":
-            self.last_language = detected or self.last_language
+        text, lang = await asyncio.get_running_loop().run_in_executor(self.executor, self.decode, pcm)
+        if self.configured_language == "auto" and text:
+            self.last_language = "hi-IN" if lang == "hi" else "en-IN"
             self.turn_language.set(self.last_language)
-        return " ".join(parts).strip()[:4000]
+        return text
 
     async def chat(self, messages, tokens):
-        result = await self.client.post(self.azure, headers=self.azure_headers, json={
-            "messages": messages, "max_tokens": tokens,
-        })
+        for attempt in range(2):
+            try:
+                result = await self.client.post(self.azure, headers=self.azure_headers, json={
+                    "messages": messages, "max_tokens": tokens,
+                })
+                break
+            except httpx.ConnectError:
+                if attempt:
+                    raise
+                logging.warning("Azure connection failed, retrying once")
         result.raise_for_status()
         reply = result.json()["choices"][0]["message"]["content"].strip()
         if not reply or len(reply) > 2500:
@@ -93,12 +84,12 @@ class Providers:
         return reply
 
     async def perception_needed(self, history):
-        instruction = ("Classify the latest visitor utterance in conversation. Return exactly one word. "
-                       "face for a greeting to a person or a question about the current person's identity; "
-                       "scene for questions requiring a fresh look at what someone holds, shows or points at; "
-                       "none for exhibit facts, place references and all other conversation.")
-        result = await self.chat([{"role": "system", "content": instruction}, *history], 8)
-        return result.casefold()
+        text = history[-1]["content"].casefold()
+        if re.search(r"who (am i|is (here|this|that|in front))|recogniz|पहचान|कौन", text):
+            return "face"
+        if re.search(r"hold|holding|see|look at|showing|wearing|camera|surroundings|दिख|देख|पकड़|हाथ में", text):
+            return "scene"
+        return "none"
 
     async def destination(self, history, catalog):
         prompt = ("Resolve the single explicitly requested destination using the supplied exhibit catalog "
@@ -122,15 +113,14 @@ class Providers:
         return await self.chat([{"role": "system", "content": system}, evidence, *history], 220)
 
     async def synthesize(self, text):
-        data = await self.sarvam("text-to-speech", json={
-            "model": "bulbul:v3", "speaker": self.speaker, "language_code": self.language,
-            "text": text, "speech_sample_rate": 16000, "output_audio_codec": "wav",
-        })
-        with wave.open(io.BytesIO(base64.b64decode(data["audios"][0], validate=True)), "rb") as audio:
-            if ((audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000)
-                    or not 0 < audio.getnframes() <= 16000 * 120):
-                raise ValueError("Unexpected TTS audio format or duration")
+        voice = "hi" if re.search(r"[\u0900-\u097f]", text) else "en"
+        async with process("espeak-ng", "--stdout", "--stdin", "-v", voice, "-s", "160",
+                           stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE) as child:
+            raw, _ = await child.communicate(text.encode("utf8"))
+            if child.returncode:
+                raise RuntimeError("Local speech synthesis failed")
+        with wave.open(io.BytesIO(raw), "rb") as audio:
             pcm = audio.readframes(audio.getnframes())
-            if len(pcm) != audio.getnframes() * 2:
-                raise ValueError("Incomplete TTS audio")
-            return pcm
+            if audio.getnchannels() != 1 or audio.getsampwidth() != 2:
+                raise ValueError("Unexpected local speech format")
+            return audioop.ratecv(pcm, 2, 1, audio.getframerate(), 16000, None)[0]
